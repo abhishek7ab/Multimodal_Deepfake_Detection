@@ -10,7 +10,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import numpy as np
 
-from config import VIDEO_CONFIG, build_prediction_result
+from config import VIDEO_CONFIG, build_prediction_result, normalize_probabilities
 from image_model.image_model import load_image_model
 from image_model.image_utils import preprocess_image_array
 
@@ -38,7 +38,9 @@ def predict_video_bytes(video_bytes: bytes, filename: str | None = None) -> dict
             face_detections_count += 1
 
     batch = np.stack(frame_batches, axis=0).astype(np.float32)
-    frame_predictions = loaded_image_model.model.predict(batch, verbose=0)
+    raw_frame_predictions = loaded_image_model.model.predict(batch, verbose=0)
+    # Validate every frame before averaging; an invalid frame must not be hidden by fusion.
+    frame_predictions = np.stack([normalize_probabilities(p) for p in raw_frame_predictions])
     average_prediction = np.mean(frame_predictions, axis=0)
 
     # Extract audio track for multimodal fusion
@@ -80,7 +82,8 @@ def predict_video_bytes(video_bytes: bytes, filename: str | None = None) -> dict
         modality="video",
         raw_prediction=final_prediction,
         threshold=VIDEO_CONFIG.threshold,
-        model_source=f"multimodal_fusion::visual({loaded_image_model.source_path})+audio",
+        model_source=(f"multimodal_fusion::visual({loaded_image_model.source_path})+audio"
+                      if audio_detected else f"visual_only::{loaded_image_model.source_path}"),
         extra={
             "filename": filename,
             "frames_used": int(batch.shape[0]),

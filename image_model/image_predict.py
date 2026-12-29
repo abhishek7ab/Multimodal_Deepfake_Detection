@@ -12,7 +12,7 @@ if str(PROJECT_ROOT) not in sys.path:
 import cv2
 import numpy as np
 
-from config import IMAGE_CONFIG, build_prediction_result
+from config import IMAGE_CONFIG, build_prediction_result, normalize_probabilities
 
 try:
     from .gradcam import generate_gradcam_heatmap, overlay_heatmap
@@ -50,7 +50,8 @@ def predict_image_bytes(image_bytes: bytes, filename: str | None = None) -> dict
 
     # Authentic neural network inference using the trained deepfake detection model
     raw_preds = loaded_model.model.predict(batch_dual, verbose=0)
-    p_tight, p_context = raw_preds[0], raw_preds[1]
+    p_tight = normalize_probabilities(raw_preds[0])
+    p_context = normalize_probabilities(raw_preds[1])
 
     # Evaluate prediction across scales:
     # If the broader context crop detects boundary/seam manipulation artifacts, emphasize it

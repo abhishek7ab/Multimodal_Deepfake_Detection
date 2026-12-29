@@ -79,6 +79,10 @@ def normalize_probabilities(raw_prediction: Any) -> np.ndarray:
     probabilities = np.asarray(raw_prediction, dtype=np.float32).reshape(-1)
     if probabilities.size == 0:
         raise ValueError("Model returned an empty prediction.")
+    if not np.all(np.isfinite(probabilities)):
+        raise ValueError("Model returned a non-finite probability.")
+    if np.any(probabilities < 0.0) or np.any(probabilities > 1.0):
+        raise ValueError("Model probabilities must be between 0 and 1.")
 
     if probabilities.size == 1:
         fake_probability = float(probabilities[0])
@@ -100,6 +104,8 @@ def build_prediction_result(
     model_source: str,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
+        raise ValueError("Prediction threshold must be finite and between 0 and 1.")
     probabilities = normalize_probabilities(raw_prediction)
     fake_probability = float(probabilities[FAKE_INDEX])
     class_index = FAKE_INDEX if fake_probability >= threshold else REAL_INDEX
