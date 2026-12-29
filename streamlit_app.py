@@ -5,6 +5,8 @@ import time
 import pandas as pd
 import streamlit as st
 
+from media_validation import result_matches_upload, validate_upload_size
+
 st.set_page_config(
     page_title="DeepGuard | Multimodal Deepfake Forensics",
     page_icon="🛡️",
@@ -467,7 +469,7 @@ st.markdown("""
         <span class="badge-pill">V2.2 MULTIMODAL</span>
     </div>
     <h1>Multimodal Deepfake Detection</h1>
-    <p>Empowered by deep convolutional networks, spatial Face ROI localization, Grad-CAM attention heatmaps, and multimodal video-audio fusion to deliver transparent, confidence-scored media authentication.</p>
+    <p>Empowered by deep convolutional networks, spatial Face ROI localization, Grad-CAM attention heatmaps, and multimodal video-audio fusion to provide model-based signals for further media review.</p>
 </div>
 
 <div class="grid">
@@ -511,18 +513,18 @@ def show_result(result, mode, file_name, file_size, file_hash):
 
     if fake:
         cls = "fake"
-        title = "⚠️ DEEPFAKE MANIPULATION DETECTED"
-        desc = f"Forensic neural models detected strong indicators of synthetic generation or manipulation in this {mode.lower()}."
+        title = "⚠️ MODEL FLAGS POSSIBLE MANIPULATION"
+        desc = f"The model flagged possible synthetic generation or manipulation in this {mode.lower()}."
     else:
         cls = "real"
-        title = "✅ AUTHENTIC MEDIA VERIFIED"
-        desc = f"No detectable adversarial artifacts or manipulation patterns found in this {mode.lower()}."
+        title = "MODEL DID NOT FLAG MANIPULATION"
+        desc = f"The model score stayed below its threshold for this {mode.lower()}. This does not verify authenticity."
 
-    metric1_label = "Model Confidence"
+    metric1_label = "Predicted Class Score"
     metric1_value = f"{conf:.2%}"
     metric2_value = f"{prob:.2%}"
     progress_val  = conf
-    progress_label = f"Inference Certainty: {progress_val:.1%}"
+    progress_label = f"Predicted Class Score: {progress_val:.1%}"
 
     st.markdown(
         f"""
@@ -535,7 +537,7 @@ def show_result(result, mode, file_name, file_size, file_hash):
                     <b>{metric1_value}</b>
                 </div>
                 <div class="metric-box">
-                    <small>Manipulation Probability</small>
+                    <small>Model Fake Score</small>
                     <b>{metric2_value}</b>
                 </div>
             </div>
@@ -571,7 +573,7 @@ def show_result(result, mode, file_name, file_size, file_hash):
                 unsafe_allow_html=True,
             )
         elif extra.get("audio_detected") is False:
-            st.caption("ℹ️ No audio channel found in video container; visual frame ensemble applied.")
+            st.caption("ℹ️ Audio analysis was unavailable or unsuccessful; visual frame ensemble applied.")
 
         # Temporal Consistency Timeline
         per_frame = extra.get("per_frame_fake_probabilities")
@@ -637,7 +639,7 @@ def show_result(result, mode, file_name, file_size, file_hash):
                 <img src="data:image/png;base64,{b64_data}" class="heatmap-img" alt="Grad-CAM Overlay"/>
                 <p style="color:#94a3b8; font-size:0.82rem; margin-top:0.6rem;">
                     {"👤 Face Region of Interest (ROI) isolated." if extra.get("face_detected") else "ℹ️ Standard crop applied."}
-                    Warm/red areas indicate spatial pixel anomalies that influenced the prediction.
+                    Warm/red areas indicate image regions that influenced the model; they are not proof of manipulation.
                 </p>
             </div>
             """,
@@ -678,6 +680,7 @@ def show_result(result, mode, file_name, file_size, file_hash):
         "sha256_hash": file_hash,
         "modality": mode.lower(),
         "verdict": result.get("label", "UNKNOWN"),
+        "interpretation": "Experimental model output, not verified authenticity or proof of manipulation.",
         "is_deepfake": fake,
         "confidence": conf,
         "fake_probability": prob,
@@ -694,6 +697,9 @@ def show_result(result, mode, file_name, file_size, file_hash):
 
 # ----------------- MAIN LAYOUT -----------------
 left, right = st.columns([1.05, 0.95], gap="large")
+file_hash = None
+file_name = ""
+state_key = f"{modality}_analysis"
 
 with left:
     icon = {"Image": "📸", "Audio": "🎙️", "Video": "🎥"}[modality]
@@ -720,26 +726,36 @@ with left:
     )
 
     if uploaded:
-        if modality == "Image":
-            st.image(uploaded, width="stretch")
-        elif modality == "Audio":
-            st.audio(uploaded)
+        try:
+            validate_upload_size(modality, uploaded.size)
+        except ValueError as exc:
+            st.error(str(exc))
         else:
-            st.video(uploaded)
-        st.caption(f"📄 **{uploaded.name}** · {uploaded.size/1024:.1f} KB")
+            file_name = uploaded.name
+            file_hash = hashlib.sha256(uploaded.getvalue()).hexdigest()
+            if modality == "Image":
+                st.image(uploaded, width="stretch")
+            elif modality == "Audio":
+                st.audio(uploaded)
+            else:
+                st.video(uploaded)
+            st.caption(f"📄 **{uploaded.name}** · {uploaded.size/1024:.1f} KB")
 
-        file_bytes = uploaded.getvalue()
-        file_hash = hashlib.sha256(file_bytes).hexdigest()
+            if st.button(f"🔍 Run Forensic Analysis ({modality})", key=f"{modality}_predict"):
+                # Remove an earlier result even if retrying the same file fails.
+                st.session_state.pop(state_key, None)
+                with st.spinner(f"Running {modality.lower()} forensic models..."):
+                    try:
+                        result = predict_file(uploaded, modality)
+                        st.session_state[state_key] = {
+                            "result": result, "filename": file_name,
+                            "size": uploaded.size, "sha256": file_hash,
+                        }
+                    except Exception:
+                        st.error("Analysis failed. Check the media and model installation, then try again.")
 
-        if st.button(f"🔍 Run Forensic Analysis ({modality})", key=f"{modality}_predict"):
-            with st.spinner(f"Running {modality.lower()} forensic models..."):
-                try:
-                    st.session_state[f"{modality}_result"] = predict_file(uploaded, modality)
-                    st.session_state[f"{modality}_name"] = uploaded.name
-                    st.session_state[f"{modality}_size"] = uploaded.size
-                    st.session_state[f"{modality}_hash"] = file_hash
-                except Exception as e:
-                    st.error(f"Analysis failed: {e}")
+    if not result_matches_upload(st.session_state.get(state_key), file_name, file_hash):
+        st.session_state.pop(state_key, None)
 
 with right:
     st.markdown(
@@ -752,14 +768,11 @@ with right:
         unsafe_allow_html=True,
     )
 
-    result = st.session_state.get(f"{modality}_result")
-    if result:
+    analysis = st.session_state.get(state_key)
+    if result_matches_upload(analysis, file_name, file_hash):
         show_result(
-            result,
-            modality,
-            st.session_state.get(f"{modality}_name", ""),
-            st.session_state.get(f"{modality}_size", 0),
-            st.session_state.get(f"{modality}_hash", "N/A"),
+            analysis["result"], modality, analysis["filename"],
+            analysis["size"], analysis["sha256"],
         )
     else:
         st.markdown(
@@ -774,5 +787,5 @@ with right:
         )
 
 st.markdown("---")
-st.caption("⚠️ DeepGuard predictions represent probabilistic forensic evaluations based on trained deep-learning models.")
+st.caption("⚠️ DeepGuard scores are experimental and may be wrong. A REAL result does not establish authenticity, and a FAKE result is not proof of manipulation.")
 st.markdown('<div class="footer">🛡️ DeepGuard · Multimodal Deepfake Forensics Engine · v2.2</div>', unsafe_allow_html=True)

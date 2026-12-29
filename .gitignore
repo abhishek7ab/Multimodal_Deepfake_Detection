@@ -10,3 +10,8 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
